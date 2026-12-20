@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* ---- Monaco line highlights (class names set in CodeEditor.tsx / kinds.ts) ---- */
+.hl-function  { background: rgba(59, 130, 246, 0.12); }
+.hl-class     { background: rgba(139, 92, 246, 0.12); }
+.hl-loop      { background: rgba(245, 158, 11, 0.16); }
+.hl-condition { background: rgba(16, 185, 129, 0.14); }
+.hl-error     { background: rgba(244, 63, 94, 0.12); }
+.hl-return    { background: rgba(20, 184, 166, 0.14); }
+.hl-other     { background: rgba(100, 116, 139, 0.12); }
+
+/* Colored bar in the gutter next to the line numbers */
+.hl-function-bar,
+.hl-class-bar,
+.hl-loop-bar,
+.hl-condition-bar,
+.hl-error-bar,
+.hl-return-bar,
+.hl-other-bar {
+  width: 4px !important;
+  margin-left: 4px;
+}
+.hl-function-bar  { background: #3b82f6; }
+.hl-class-bar     { background: #8b5cf6; }
+.hl-loop-bar      { background: #f59e0b; }
+.hl-condition-bar { background: #10b981; }
+.hl-error-bar     { background: #f43f5e; }
+.hl-return-bar    { background: #14b8a6; }
+.hl-other-bar     { background: #64748b; }
+
+/* The part the user clicked in "Key parts" */
+.hl-active { background: rgba(59, 130, 246, 0.28) !important; }
+
+/* Warning line (likely bug, not certain to crash) */
+.hl-issue-warning     { background: rgba(245, 158, 11, 0.18); }
+.hl-issue-warning-bar { background: #d97706; width: 4px !important; margin-left: 4px; }
+
+/* Error line: syntax errors and bugs that will throw */
+.hl-syntax-error     { background: rgba(244, 63, 94, 0.22); }
+.hl-syntax-error-bar { background: #e11d48; width: 4px !important; margin-left: 4px; }
