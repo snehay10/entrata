@@ -92,9 +92,9 @@ Open **http://localhost:5173**, pick an example and click **Explain**.
 │ Express server                                                       │
 │                                                                      │
 │  1. zod: validate input (non-empty, ≤ 300 lines / 10 KB)             │
-│  2. Babel AST (JavaScript): structure + undefined variables          │
+│  2. Cache lookup (SHA-256 of language + code) → hit: answer at once  │
+│  3. Babel AST (JavaScript): structure + undefined variables          │
 │        └─ syntax error → 422 immediately, no AI call                 │
-│  3. Cache lookup (SHA-256 of language + code)                        │
 │  4. Prompt: rules + example + numbered code + AST facts              │
 │  5. Gemini (JSON schema enforced) ── busy/slow? → fallback model     │
 │  6. zod: validate the AI's JSON shape                                │

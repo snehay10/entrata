@@ -5,6 +5,7 @@ import { buildUserPrompt } from "../llm/prompts.js";
 import { generateJson, getModelName, LlmError } from "../llm/gemini.js";
 import { aiResponseSchema, type AiResponse } from "../schemas.js";
 import { checkHighlights, type CheckResult } from "../validators/checkHighlights.js";
+import { checkFunctionComplexities } from "../validators/checkFunctionComplexities.js";
 import type { CodeIssue, ExplainResponse, Highlight, Language, StructureItem } from "../types.js";
 
 const MAX_ATTEMPTS = 2; // first try + at most one retry with feedback
@@ -133,7 +134,15 @@ export async function explainCode(code: string, language: Language): Promise<Exp
     if (attempts > 0 && deadline - Date.now() < MIN_RETRY_MS) break; // no time left for a useful retry
     attempts++;
 
-    const prompt = buildUserPrompt({ code, language, structure, undefinedNames, languageWarning, feedback });
+    const prompt = buildUserPrompt({
+      code,
+      language,
+      structure,
+      functions: analysis ? analysis.functions : null,
+      undefinedNames,
+      languageWarning,
+      feedback,
+    });
     // If the main model already timed out in this request, go straight to the fallback
     const reply = await generateJson(prompt, { deadline, skipMain: mainFailed });
     modelUsed = reply.model;
@@ -164,6 +173,9 @@ export async function explainCode(code: string, language: Language): Promise<Exp
   const highlights =
     check.highlights.length === 0 && structure && structure.length > 0 ? highlightsFromAst(structure) : check.highlights;
 
+  // Per-function complexity, checked against the parser's function list (or the code text)
+  const perFunction = checkFunctionComplexities(data.functionComplexities, code, analysis ? analysis.functions : null);
+
   // An "improvement" must actually differ from the original
   const isImproved =
     data.optimized.isImproved && data.optimized.code.trim() !== "" && data.optimized.code.trim() !== code.trim();
@@ -175,6 +187,7 @@ export async function explainCode(code: string, language: Language): Promise<Exp
     issues: mergeIssues(code, analysis?.undefinedVariables ?? [], data.issues),
     languageWarning,
     complexity: data.complexity,
+    functionComplexities: perFunction.items,
     optimized: {
       code: isImproved ? data.optimized.code : "",
       changes: isImproved ? data.optimized.changes : "No meaningful optimization",
@@ -185,6 +198,7 @@ export async function explainCode(code: string, language: Language): Promise<Exp
       cached: false,
       attempts,
       droppedHighlights: check.dropped,
+      droppedFunctionComplexities: perFunction.dropped,
       model: modelUsed,
     },
   };

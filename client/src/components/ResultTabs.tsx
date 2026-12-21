@@ -1,7 +1,57 @@
-import { useState } from 'react'
-import { DiffEditor } from '@monaco-editor/react'
+import { useEffect, useRef, useState } from 'react'
+import { DiffEditor, type DiffOnMount } from '@monaco-editor/react'
+import type * as Monaco from 'monaco-editor'
 import { KIND_STYLES } from '../kinds'
-import type { ExplainResponse } from '../types'
+import type { ExplainResponse, Language } from '../types'
+
+const DIFF_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
+  readOnly: true,
+  minimap: { enabled: false },
+  renderSideBySide: true,
+  automaticLayout: true,
+  scrollBeyondLastLine: false,
+  // Let the mouse wheel scroll the page when the diff can't scroll further
+  scrollbar: { alwaysConsumeMouseWheel: false },
+}
+
+/**
+ * Monaco's DiffEditor, with safe cleanup.
+ * The wrapper library disposes the two text models *before* the diff editor on
+ * unmount, and Monaco throws "TextModel got disposed before DiffEditorWidget
+ * model got reset". So the library is told to keep the models, and we dispose
+ * them ourselves right after the diff editor itself is gone (no memory leak).
+ */
+function CodeDiff({ original, modified, language }: { original: string; modified: string; language: Language }) {
+  const modelsRef = useRef<Monaco.editor.ITextModel[]>([])
+
+  const handleMount: DiffOnMount = (editor) => {
+    const model = editor.getModel()
+    if (model) modelsRef.current = [model.original, model.modified]
+  }
+
+  useEffect(
+    () => () => {
+      const models = modelsRef.current
+      modelsRef.current = []
+      // Runs after the library has disposed the diff editor in this same unmount
+      setTimeout(() => models.forEach((m) => !m.isDisposed() && m.dispose()), 0)
+    },
+    []
+  )
+
+  return (
+    <DiffEditor
+      height="100%"
+      language={language}
+      original={original}
+      modified={modified}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
+      onMount={handleMount}
+      options={DIFF_OPTIONS}
+    />
+  )
+}
 
 type Tab = 'explanation' | 'parts' | 'complexity' | 'optimized'
 
@@ -149,21 +199,7 @@ export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSele
                   <span>AI-suggested</span>
                 </div>
                 <div className="overflow-hidden rounded-lg border border-slate-200" style={{ height: diffHeight }}>
-                  <DiffEditor
-                    height="100%"
-                    language={result.language}
-                    original={originalCode}
-                    modified={result.optimized.code}
-                    options={{
-                      readOnly: true,
-                      minimap: { enabled: false },
-                      renderSideBySide: true,
-                      automaticLayout: true,
-                      scrollBeyondLastLine: false,
-                      // Let the mouse wheel scroll the page when the diff can't scroll further
-                      scrollbar: { alwaysConsumeMouseWheel: false },
-                    }}
-                  />
+                  <CodeDiff language={result.language} original={originalCode} modified={result.optimized.code} />
                 </div>
                 <p className="mt-2 text-xs text-slate-500">The diff is computed by the editor, not written by the AI. The suggestion is not executed or tested.</p>
               </>
