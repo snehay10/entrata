@@ -1,5 +1,5 @@
 import { parse } from "@babel/parser";
-import type { PartKind, StructureItem } from "../types.js";
+import type { FunctionFacts, PartKind, StructureItem } from "../types.js";
 
 /** Thrown when the submitted code is not valid JavaScript. */
 export class CodeSyntaxError extends Error {
@@ -26,6 +26,21 @@ const LOOP_TYPES = new Set([
   "DoWhileStatement",
 ]);
 
+const FUNCTION_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ClassMethod",
+  "ClassPrivateMethod",
+  "ObjectMethod",
+]);
+
+// Array/string methods that walk through every item: a hidden loop.
+const ITERATING_METHODS = new Set([
+  "map", "forEach", "filter", "reduce", "reduceRight", "some", "every", "find", "findIndex",
+  "findLast", "findLastIndex", "includes", "indexOf", "lastIndexOf", "flatMap", "sort", "toSorted",
+]);
+
 /** Gets a readable name for an identifier-like node (e.g. `foo`, `obj.bar`). */
 function nameOf(node: unknown): string {
   if (!isNode(node)) return "";
@@ -46,6 +61,54 @@ function nameOf(node: unknown): string {
 export interface JsAnalysis {
   structure: StructureItem[];
   undefinedVariables: { name: string; line: number }[];
+  /** Named functions and methods, with complexity hints */
+  functions: FunctionFacts[];
+}
+
+/**
+ * Measures one function's body: the deepest loop nesting and how often it calls
+ * itself. Inline callbacks (arr.map(x => ...)) count as part of the body, because
+ * they run inside it; separately named inner functions are measured on their own.
+ */
+function measureFunction(fn: AstNode, name: string): Pick<FunctionFacts, "loopNesting" | "recursiveCalls"> {
+  const ownName = name.split(".").pop() ?? name;
+  let loopNesting = 0;
+  let recursiveCalls = 0;
+
+  const visit = (node: AstNode, depth: number, parent: AstNode | null, key: string) => {
+    const isInlineCallback = parent?.type === "CallExpression" && key === "arguments";
+    if (node !== fn && FUNCTION_TYPES.has(node.type) && !isInlineCallback) return;
+
+    // A loop nests everything inside it
+    const childDepth = LOOP_TYPES.has(node.type) ? depth + 1 : depth;
+    let ownDepth = childDepth;
+    let iterates = false;
+
+    if (node.type === "CallExpression" && isNode(node.callee)) {
+      const callee = node.callee;
+      // Recursion: `fib(...)` inside fib, or `this.walk(...)` inside the method walk.
+      // `this.items.push(x)` inside a method named push is NOT recursion.
+      if (callee.type === "Identifier" && String(callee.name) === ownName) recursiveCalls++;
+      if (callee.type === "MemberExpression") {
+        const method = nameOf(callee.property);
+        if (method === ownName && isNode(callee.object) && callee.object.type === "ThisExpression") recursiveCalls++;
+        // arr.map(cb) is a hidden loop: only its callback runs once per item.
+        // A chain like arr.map(...).sort() runs one after the other, so not nested.
+        if (ITERATING_METHODS.has(method)) {
+          iterates = true;
+          ownDepth = depth + 1;
+        }
+      }
+    }
+
+    loopNesting = Math.max(loopNesting, ownDepth);
+    forEachChild(node, (child, childKey) =>
+      visit(child, iterates && childKey === "arguments" ? depth + 1 : childDepth, node, childKey)
+    );
+  };
+
+  visit(fn, 0, null, "");
+  return { loopNesting, recursiveCalls };
 }
 
 /**
@@ -71,10 +134,17 @@ export function analyzeJavaScript(code: string): JsAnalysis {
   }
 
   const items: StructureItem[] = [];
+  const functions: FunctionFacts[] = [];
 
   const add = (kind: PartKind, name: string, node: AstNode) => {
     if (!node.loc) return;
     items.push({ kind, name, startLine: node.loc.start.line, endLine: node.loc.end.line });
+  };
+
+  // Named functions and methods get their own complexity entry
+  const addFunction = (name: string, node: AstNode) => {
+    if (!name || !node.loc) return;
+    functions.push({ name, startLine: node.loc.start.line, endLine: node.loc.end.line, ...measureFunction(node, name) });
   };
 
   // Walk every node in the tree. `parent` helps name anonymous functions
@@ -83,6 +153,7 @@ export function analyzeJavaScript(code: string): JsAnalysis {
     switch (node.type) {
       case "FunctionDeclaration":
         add("function", nameOf(node.id), node);
+        addFunction(nameOf(node.id), node);
         break;
       case "FunctionExpression":
       case "ArrowFunctionExpression": {
@@ -93,6 +164,8 @@ export function analyzeJavaScript(code: string): JsAnalysis {
         // Skip tiny inline callbacks like arr.map(x => x * 2) unless they span lines
         const multiLine = node.loc && node.loc.end.line > node.loc.start.line;
         if (name || multiLine) add("function", name || "anonymous function", node);
+        // Callbacks passed to a call are measured as part of the function around them
+        if (parent?.type !== "CallExpression") addFunction(name, node);
         break;
       }
       case "ClassDeclaration":
@@ -103,6 +176,7 @@ export function analyzeJavaScript(code: string): JsAnalysis {
       case "ClassPrivateMethod":
       case "ObjectMethod":
         add("method", nameOf(node.key), node);
+        addFunction(nameOf(node.key), node);
         break;
       case "IfStatement":
         add("condition", "if", node);
@@ -127,9 +201,12 @@ export function analyzeJavaScript(code: string): JsAnalysis {
   // `else if` is nested inside the outer if; keep both but sort by position.
   items.sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine);
 
+  functions.sort((a, b) => a.startLine - b.startLine);
+
   return {
     structure: items,
     undefinedVariables: isNode(ast) ? findUndefinedVariables(ast) : [],
+    functions,
   };
 }
 

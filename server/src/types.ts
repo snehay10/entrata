@@ -51,6 +51,29 @@ export interface Complexity {
   determinable: boolean;
 }
 
+/**
+ * Facts about one named function, from the parser (JavaScript only).
+ * They are hints for the AI's complexity estimate, not a proof of it.
+ */
+export interface FunctionFacts {
+  name: string;
+  startLine: number;
+  endLine: number;
+  /** Deepest nesting of loops, counting array methods like map/includes as loops */
+  loopNesting: number;
+  /** How many places in the function call the function itself (0 = not recursive) */
+  recursiveCalls: number;
+}
+
+/** Complexity of one function, returned to the UI. */
+export interface FunctionComplexity extends Complexity {
+  name: string;
+  startLine: number;
+  endLine: number;
+  /** true = the function and its lines were confirmed by the AST; false = AI-estimated */
+  verified: boolean;
+}
+
 export interface Optimized {
   code: string;
   changes: string;
@@ -65,13 +88,18 @@ export interface ExplainResponse {
   issues: CodeIssue[];
   /** Set when the code looks like a different language than the one selected */
   languageWarning: string | null;
+  /** Overall complexity of the snippet (its most expensive part) */
   complexity: Complexity;
+  /** One entry per named function or method */
+  functionComplexities: FunctionComplexity[];
   optimized: Optimized;
   meta: {
     astUsed: boolean;
     cached: boolean;
     attempts: number;
     droppedHighlights: number;
+    /** AI complexity entries removed because no such function exists */
+    droppedFunctionComplexities: number;
     model: string;
   };
 }

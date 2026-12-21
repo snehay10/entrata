@@ -42,6 +42,17 @@ export const aiResponseSchema = z.object({
     reason: z.string(),
     determinable: z.boolean(),
   }),
+  functionComplexities: z.array(
+    z.object({
+      name: z.string(),
+      startLine: z.number().int(),
+      endLine: z.number().int(),
+      time: z.string(),
+      space: z.string(),
+      reason: z.string(),
+      determinable: z.boolean(),
+    })
+  ),
   optimized: z.object({
     code: z.string(),
     changes: z.string(),
@@ -90,8 +101,26 @@ export const aiResponseJsonSchema = {
         required: ["severity", "line", "message"],
       },
     },
+    functionComplexities: {
+      type: "array",
+      description: "One entry per named function or method defined in the code, in order. Empty array if there are none.",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Function name exactly as written in the code." },
+          startLine: { type: "integer" },
+          endLine: { type: "integer" },
+          time: { type: "string", description: "Big-O time of one call, e.g. O(n), or 'Not determinable'." },
+          space: { type: "string", description: "Big-O extra space of one call (include the recursion stack), or 'Not determinable'." },
+          reason: { type: "string", description: "One short sentence explaining the estimate." },
+          determinable: { type: "boolean" },
+        },
+        required: ["name", "startLine", "endLine", "time", "space", "reason", "determinable"],
+      },
+    },
     complexity: {
       type: "object",
+      description: "Overall complexity of the whole snippet: its most expensive part.",
       properties: {
         time: { type: "string", description: "Big-O time, e.g. O(n), or 'Not determinable'." },
         space: { type: "string", description: "Big-O extra space, e.g. O(1), or 'Not determinable'." },
@@ -110,5 +139,5 @@ export const aiResponseJsonSchema = {
       required: ["code", "changes", "isImproved"],
     },
   },
-  required: ["explanation", "highlights", "issues", "complexity", "optimized"],
+  required: ["explanation", "highlights", "issues", "functionComplexities", "complexity", "optimized"],
 } as const;

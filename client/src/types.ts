@@ -31,6 +31,22 @@ export interface CodeIssue {
   source: 'parser' | 'ai'
 }
 
+export interface Complexity {
+  time: string
+  space: string
+  reason: string
+  determinable: boolean
+}
+
+/** Complexity of one named function or method. */
+export interface FunctionComplexity extends Complexity {
+  name: string
+  startLine: number
+  endLine: number
+  /** true = the function and its lines were confirmed by the AST parser; false = AI-estimated */
+  verified: boolean
+}
+
 export interface ExplainResponse {
   language: Language
   explanation: string
@@ -39,13 +55,17 @@ export interface ExplainResponse {
   issues?: CodeIssue[]
   /** Set when the code looks like a different language than the one selected */
   languageWarning?: string | null
-  complexity: { time: string; space: string; reason: string; determinable: boolean }
+  /** Overall complexity of the snippet (its most expensive part) */
+  complexity: Complexity
+  /** One entry per named function. Missing in results saved before this feature existed */
+  functionComplexities?: FunctionComplexity[]
   optimized: { code: string; changes: string; isImproved: boolean }
   meta: {
     astUsed: boolean
     cached: boolean
     attempts: number
     droppedHighlights: number
+    droppedFunctionComplexities?: number
     model: string
   }
 }

@@ -1,4 +1,4 @@
-import type { Language, StructureItem } from "../types.js";
+import type { FunctionFacts, Language, StructureItem } from "../types.js";
 
 /**
  * System instruction: sets the AI's role and the rules that reduce
@@ -16,7 +16,8 @@ Rules:
   When a "Code structure" list is provided, those line numbers are exact facts: reuse them and the same names. Do not add parts that are not in the code.
   "name" must be written exactly as it appears in the code (or "" if the part has no name).
 - "issues": only real bugs that would throw an error or give a wrong result when the code runs (undefined variables, using null/undefined, wrong types, infinite loops, off-by-one errors). Give the exact line. Use [] if there are none. Do not report style, naming, or missing comments.
-- "complexity": estimate Big-O time and extra space for the main logic. If it depends on unknown functions or cannot be told from the code, use "Not determinable" and set determinable to false. Never guess.
+- "functionComplexities": one entry for EACH named function or method defined in the code (not inline callbacks), in the order they appear. Big-O time and extra space for one call of that function; count the recursion stack as space. When "Function facts" are given, include every function listed there, with the same name and lines, and use the facts (loop nesting, self-calls) as evidence. If a function's cost depends on unknown code, use "Not determinable" and set determinable to false. Use [] if the code defines no functions.
+- "complexity": the overall Big-O time and extra space of the whole snippet, which is its most expensive part. If it depends on unknown functions or cannot be told from the code, use "Not determinable" and set determinable to false. Never guess.
 - "optimized": return the full improved code only if there is a real improvement in speed, memory, or clarity, keeping the same behaviour and language. Fixing a bug from "issues" (in the way the author clearly intended) also counts as an improvement. If there is no real improvement, set isImproved to false, code to "" (empty string, do not repeat the original), and changes to "No meaningful optimization".`;
 
 /** Example used as a few-shot guide for style and length. */
@@ -30,6 +31,7 @@ function sum(arr) {
 }
 → explanation: "This function adds up all the numbers in an array. It starts a running total at 0, goes through each item and adds it to the total, then returns the final sum."
 → highlights: [{kind:"function", name:"sum", startLine:1, endLine:7, note:"Takes an array and returns the total of its numbers."}, {kind:"loop", name:"forOf", startLine:3, endLine:5, note:"Visits each item once and adds it to total."}]
+→ functionComplexities: [{name:"sum", startLine:1, endLine:7, time:"O(n)", space:"O(1)", reason:"One pass over the array, keeping only a running total.", determinable:true}]
 → complexity: {time:"O(n)", space:"O(1)", reason:"It loops over the array once and only stores a single total.", determinable:true}`;
 
 /** Adds line numbers so the AI can refer to exact lines. */
@@ -45,6 +47,8 @@ export interface PromptInput {
   language: Language;
   /** Key parts from the parser (JavaScript only) */
   structure: StructureItem[] | null;
+  /** Named functions with loop nesting and self-calls (JavaScript only) */
+  functions: FunctionFacts[] | null;
   /** Names used but never defined, from the parser (certain) */
   undefinedNames: string[];
   /** Set when the code looks like a different language than selected */
@@ -58,6 +62,7 @@ export function buildUserPrompt({
   code,
   language,
   structure,
+  functions,
   undefinedNames,
   languageWarning,
   feedback,
@@ -86,6 +91,19 @@ export function buildUserPrompt({
     );
   } else {
     parts.push("", "No parser structure is available; read line numbers carefully from the numbered code.");
+  }
+
+  if (functions && functions.length > 0) {
+    parts.push(
+      "",
+      "Function facts (from a parser; evidence for functionComplexities, not a final answer):",
+      ...functions.map(
+        (f) =>
+          `- "${f.name}" lines ${f.startLine}-${f.endLine}: loops nested ${f.loopNesting} deep` +
+          ` (array methods like map/includes/sort count as a loop), ` +
+          (f.recursiveCalls > 0 ? `calls itself in ${f.recursiveCalls} place(s)` : "not recursive")
+      )
+    );
   }
 
   parts.push(

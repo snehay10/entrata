@@ -1,7 +1,57 @@
-import { useState } from 'react'
-import { DiffEditor } from '@monaco-editor/react'
+import { useEffect, useRef, useState } from 'react'
+import { DiffEditor, type DiffOnMount } from '@monaco-editor/react'
+import type * as Monaco from 'monaco-editor'
 import { KIND_STYLES } from '../kinds'
-import type { ExplainResponse } from '../types'
+import type { ExplainResponse, Language } from '../types'
+
+const DIFF_OPTIONS: Monaco.editor.IDiffEditorConstructionOptions = {
+  readOnly: true,
+  minimap: { enabled: false },
+  renderSideBySide: true,
+  automaticLayout: true,
+  scrollBeyondLastLine: false,
+  // Let the mouse wheel scroll the page when the diff can't scroll further
+  scrollbar: { alwaysConsumeMouseWheel: false },
+}
+
+/**
+ * Monaco's DiffEditor, with safe cleanup.
+ * The wrapper library disposes the two text models *before* the diff editor on
+ * unmount, and Monaco throws "TextModel got disposed before DiffEditorWidget
+ * model got reset". So the library is told to keep the models, and we dispose
+ * them ourselves right after the diff editor itself is gone (no memory leak).
+ */
+function CodeDiff({ original, modified, language }: { original: string; modified: string; language: Language }) {
+  const modelsRef = useRef<Monaco.editor.ITextModel[]>([])
+
+  const handleMount: DiffOnMount = (editor) => {
+    const model = editor.getModel()
+    if (model) modelsRef.current = [model.original, model.modified]
+  }
+
+  useEffect(
+    () => () => {
+      const models = modelsRef.current
+      modelsRef.current = []
+      // Runs after the library has disposed the diff editor in this same unmount
+      setTimeout(() => models.forEach((m) => !m.isDisposed() && m.dispose()), 0)
+    },
+    []
+  )
+
+  return (
+    <DiffEditor
+      height="100%"
+      language={language}
+      original={original}
+      modified={modified}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
+      onMount={handleMount}
+      options={DIFF_OPTIONS}
+    />
+  )
+}
 
 type Tab = 'explanation' | 'parts' | 'complexity' | 'optimized'
 
@@ -12,6 +62,8 @@ interface Props {
   upToDate: boolean
   activeIndex: number | null
   onSelectPart: (index: number) => void
+  /** Scrolls the editor to a line (used by the per-function complexity rows) */
+  onSelectLine: (line: number) => void
 }
 
 const TABS: { id: Tab; label: string }[] = [
@@ -22,9 +74,10 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 /** The result area under the editor: four tabs. */
-export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSelectPart }: Props) {
+export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSelectPart, onSelectLine }: Props) {
   const [tab, setTab] = useState<Tab>('explanation')
   const verifiedCount = result.highlights.filter((h) => h.verified).length
+  const perFunction = result.functionComplexities ?? []
 
   // Size the diff to its content (about 20px per line), between 180px and 520px
   const diffLines = Math.max(originalCode.split('\n').length, result.optimized.code.split('\n').length)
@@ -118,6 +171,7 @@ export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSele
 
         {tab === 'complexity' && (
           <div className="max-w-3xl">
+            {perFunction.length > 0 && <h3 className="mb-2 text-sm font-semibold text-slate-800">Overall (most expensive part)</h3>}
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg bg-slate-50 p-4">
                 <div className="text-xs text-slate-500">Time</div>
@@ -134,6 +188,55 @@ export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSele
                 ? 'Estimated by the AI from the code. Treat it as a guide, not a proof.'
                 : 'The AI could not determine complexity reliably from this code.'}
             </p>
+
+            {perFunction.length > 0 && (
+              <div className="mt-6">
+                <h3 className="mb-2 text-sm font-semibold text-slate-800">Per function</h3>
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-xs text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Function</th>
+                        <th className="px-3 py-2 font-medium">Lines</th>
+                        <th className="px-3 py-2 font-medium">Time</th>
+                        <th className="px-3 py-2 font-medium">Space</th>
+                        <th className="px-3 py-2 font-medium">Why</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {perFunction.map((f) => (
+                        <tr
+                          key={`${f.name}-${f.startLine}`}
+                          onClick={upToDate ? () => onSelectLine(f.startLine) : undefined}
+                          className={`border-t border-slate-200 align-top ${upToDate ? 'cursor-pointer hover:bg-blue-50' : ''}`}
+                          title={upToDate ? 'Show this function in the editor' : undefined}
+                        >
+                          <td className="px-3 py-2">
+                            <code className="font-semibold text-slate-900">{f.name}</code>
+                            <div className={`text-xs ${f.verified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                              {f.verified ? '✓ Verified by AST' : 'AI-estimated'}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-slate-600">
+                            {f.startLine}–{f.endLine}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-900">{f.time}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-semibold text-slate-900">{f.space}</td>
+                          <td className="px-3 py-2 text-slate-700">{f.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  {result.meta.astUsed
+                    ? 'Functions and lines come from the parser; the Big-O values are AI estimates using loop nesting and recursion facts from the parser.'
+                    : 'Functions and lines are from the AI, checked against the code text (no Python parser).'}
+                  {(result.meta.droppedFunctionComplexities ?? 0) > 0 &&
+                    ` ${result.meta.droppedFunctionComplexities} AI entr${result.meta.droppedFunctionComplexities === 1 ? 'y' : 'ies'} for functions that don't exist were removed.`}
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -149,21 +252,7 @@ export function ResultTabs({ result, originalCode, upToDate, activeIndex, onSele
                   <span>AI-suggested</span>
                 </div>
                 <div className="overflow-hidden rounded-lg border border-slate-200" style={{ height: diffHeight }}>
-                  <DiffEditor
-                    height="100%"
-                    language={result.language}
-                    original={originalCode}
-                    modified={result.optimized.code}
-                    options={{
-                      readOnly: true,
-                      minimap: { enabled: false },
-                      renderSideBySide: true,
-                      automaticLayout: true,
-                      scrollBeyondLastLine: false,
-                      // Let the mouse wheel scroll the page when the diff can't scroll further
-                      scrollbar: { alwaysConsumeMouseWheel: false },
-                    }}
-                  />
+                  <CodeDiff language={result.language} original={originalCode} modified={result.optimized.code} />
                 </div>
                 <p className="mt-2 text-xs text-slate-500">The diff is computed by the editor, not written by the AI. The suggestion is not executed or tested.</p>
               </>
