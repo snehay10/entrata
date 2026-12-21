@@ -202,10 +202,18 @@ export default function App() {
               ))}
             </select>
 
+            <button
+              onClick={newSnippet}
+              disabled={!code && !result && !error}
+              className="ml-auto min-h-10 rounded-lg border border-slate-300 bg-white px-4 font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+              title="Clear the editor and results"
+            >
+              Clear
+            </button>
             {loading && (
               <button
                 onClick={cancelRequest}
-                className="ml-auto min-h-10 rounded-lg border border-slate-300 bg-white px-4 font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                className="min-h-10 rounded-lg border border-slate-300 bg-white px-4 font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 Cancel
               </button>
@@ -213,7 +221,7 @@ export default function App() {
             <button
               onClick={explain}
               disabled={loading || !code.trim()}
-              className={`${loading ? '' : 'ml-auto '}min-h-10 rounded-lg bg-blue-600 px-5 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:bg-slate-400`}
+              className="min-h-10 rounded-lg bg-blue-600 px-5 font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:bg-slate-400"
               title="Ctrl + Enter"
             >
               {loading ? 'Analyzing…' : 'Explain ▶'}
