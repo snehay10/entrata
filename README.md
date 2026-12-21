@@ -31,7 +31,7 @@ A web app that takes a **JavaScript or Python** snippet and explains what it doe
 
 **Bonus requirements**
 - **AST annotation before the LLM call:** JavaScript is parsed with Babel, and the real structure (names and exact line numbers) is sent to the model with the code.
-- **Time and space complexity:** shown when it can be determined; otherwise the app says "Not determinable" instead of guessing.
+- **Time and space complexity:** for the whole snippet **and for each function**, shown when it can be determined; otherwise the app says "Not determinable" instead of guessing. For JavaScript, the parser supplies each function's lines, loop nesting depth and recursive calls as evidence for the AI's estimate.
 - **Diff view:** the original code vs. an AI-optimized version, side by side (Monaco DiffEditor). If there's no real improvement, it says so.
 
 **Extras**
@@ -151,6 +151,7 @@ So the app uses **flash-lite with minimal thinking** as the main model. If it's 
 | **Parser facts in the prompt** | Names the parser proved undefined, and a wrong-language hint, are passed to the model, which must not describe such code as working. *Found in testing:* `print("hello")` as JavaScript was first explained with Python behavior ("prints hello"); with the parser facts it's now explained as failing, with `console.log` suggested. |
 | **Bugs** | Undefined variables are found by the AST and labeled *Verified by AST*. AI-reported bugs are labeled *AI-detected*, and their line numbers are checked. |
 | **Diff** | Computed by the editor from the two code versions, never written by the AI. |
+| **Per-function complexity** | For JavaScript, the parser's list of functions is the source of truth: each real function gets the AI's estimate with the parser's exact lines, a function the AI skipped shows "Not analyzed", and an AI entry for a function that doesn't exist is dropped. The parser also passes each function's loop nesting depth (array methods like `map`/`includes` count as loops; chains like `.map().sort()` don't nest) and number of self-calls, so the estimate rests on facts. For Python, names must appear on the stated lines. |
 | **Transparency** | The UI labels what is verified vs. AI-estimated, marks complexity as an estimate, and says the optimized code was not executed. |
 | **Safety** | Submitted code is **never executed** on the server. |
 
@@ -210,8 +211,13 @@ Response (abridged):
   "issues": [],
   "languageWarning": null,
   "complexity": { "time": "O(1)", "space": "O(1)", "reason": "A single addition.", "determinable": true },
+  "functionComplexities": [
+    { "name": "add", "startLine": 1, "endLine": 3, "time": "O(1)", "space": "O(1)",
+      "reason": "A single addition.", "determinable": true, "verified": true }
+  ],
   "optimized": { "code": "", "changes": "No meaningful optimization", "isImproved": false },
-  "meta": { "astUsed": true, "cached": false, "attempts": 1, "droppedHighlights": 0, "model": "gemini-3.5-flash-lite" }
+  "meta": { "astUsed": true, "cached": false, "attempts": 1, "droppedHighlights": 0,
+            "droppedFunctionComplexities": 0, "model": "gemini-3.5-flash-lite" }
 }
 ```
 
@@ -240,10 +246,11 @@ ai-code-explainer/
 │   │   ├── index.ts                  Express app, health check, error handler
 │   │   ├── routes/explain.ts         POST /api/explain → HTTP status mapping
 │   │   ├── services/explainService.ts  parse → AI → validate → retry → cache → issues
-│   │   ├── parsers/jsParser.ts       Babel AST: structure + undefined variables
+│   │   ├── parsers/jsParser.ts       Babel AST: structure, undefined variables, per-function loop nesting + recursion
 │   │   ├── llm/prompts.ts            system prompt, example, numbered code + AST facts
 │   │   ├── llm/gemini.ts             Gemini client, fallback model, timeouts, errors
 │   │   ├── validators/checkHighlights.ts  checks AI highlights against the code
+│   │   ├── validators/checkFunctionComplexities.ts  checks per-function complexity against the parser
 │   │   ├── schemas.ts                zod schemas + JSON schema for Gemini
 │   │   └── types.ts                  shared types
 │   ├── nodemon.json

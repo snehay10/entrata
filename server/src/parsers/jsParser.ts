@@ -79,23 +79,32 @@ function measureFunction(fn: AstNode, name: string): Pick<FunctionFacts, "loopNe
     const isInlineCallback = parent?.type === "CallExpression" && key === "arguments";
     if (node !== fn && FUNCTION_TYPES.has(node.type) && !isInlineCallback) return;
 
-    let d = depth;
-    if (LOOP_TYPES.has(node.type)) d = depth + 1;
+    // A loop nests everything inside it
+    const childDepth = LOOP_TYPES.has(node.type) ? depth + 1 : depth;
+    let ownDepth = childDepth;
+    let iterates = false;
 
     if (node.type === "CallExpression" && isNode(node.callee)) {
       const callee = node.callee;
-      const calleeName =
-        callee.type === "Identifier"
-          ? String(callee.name)
-          : callee.type === "MemberExpression"
-            ? nameOf(callee.property)
-            : "";
-      if (ownName && calleeName === ownName) recursiveCalls++;
-      if (callee.type === "MemberExpression" && ITERATING_METHODS.has(calleeName)) d = depth + 1;
+      // Recursion: `fib(...)` inside fib, or `this.walk(...)` inside the method walk.
+      // `this.items.push(x)` inside a method named push is NOT recursion.
+      if (callee.type === "Identifier" && String(callee.name) === ownName) recursiveCalls++;
+      if (callee.type === "MemberExpression") {
+        const method = nameOf(callee.property);
+        if (method === ownName && isNode(callee.object) && callee.object.type === "ThisExpression") recursiveCalls++;
+        // arr.map(cb) is a hidden loop: only its callback runs once per item.
+        // A chain like arr.map(...).sort() runs one after the other, so not nested.
+        if (ITERATING_METHODS.has(method)) {
+          iterates = true;
+          ownDepth = depth + 1;
+        }
+      }
     }
 
-    loopNesting = Math.max(loopNesting, d);
-    forEachChild(node, (child, childKey) => visit(child, d, node, childKey));
+    loopNesting = Math.max(loopNesting, ownDepth);
+    forEachChild(node, (child, childKey) =>
+      visit(child, iterates && childKey === "arguments" ? depth + 1 : childDepth, node, childKey)
+    );
   };
 
   visit(fn, 0, null, "");

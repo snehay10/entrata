@@ -286,6 +286,7 @@ export default function App() {
               upToDate={upToDate}
               activeIndex={activeIndex}
               onSelectPart={setActiveIndex}
+              onSelectLine={(line) => setFocus({ line, at: Date.now() })}
             />
           )}
 
