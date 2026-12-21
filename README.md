@@ -1,8 +1,10 @@
 # AI Code Explainer
 
-A web app that takes a **JavaScript or Python** snippet and explains what it does in **2–4 plain-English sentences**. It highlights the key parts of the code in the editor, flags bugs in red, estimates time and space complexity, and shows an AI-suggested optimized version as a side-by-side diff. Every snippet is kept in a history list.
+Paste **JavaScript or Python** code and get a **2–4 sentence plain-English explanation**. The app highlights the key parts in the editor, flags bugs in red, estimates time and space complexity (overall and per function), and shows an AI-optimized version as a side-by-side diff. Every snippet is kept in a history list.
 
 **Stack:** React + TypeScript + Tailwind + Monaco Editor · Node.js + Express + TypeScript · Babel parser (AST) · zod · Google Gemini API (free tier)
+
+**Core idea:** *the AST supplies facts, the LLM supplies language, and validation connects the two.* Nothing the model says reaches the user without being checked against the real code.
 
 ---
 
@@ -10,11 +12,11 @@ A web app that takes a **JavaScript or Python** snippet and explains what it doe
 
 - [Features](#features)
 - [Quick start](#quick-start)
-- [System architecture](#system-architecture)
+- [Environment variables](#environment-variables)
+- [Architecture](#architecture)
 - [AI model: choice and reasoning](#ai-model-choice-and-reasoning)
 - [Handling hallucinations and code accuracy](#handling-hallucinations-and-code-accuracy)
-- [Technical decisions](#technical-decisions)
-- [Trade-offs and limitations](#trade-offs-and-limitations)
+- [Technical decisions and trade-offs](#technical-decisions-and-trade-offs)
 - [API](#api)
 - [Project structure](#project-structure)
 - [What I would do next](#what-i-would-do-next)
@@ -23,119 +25,125 @@ A web app that takes a **JavaScript or Python** snippet and explains what it doe
 
 ## Features
 
-**Core requirements**
-- Accepts **JavaScript** or **Python** in a Monaco editor (the editor used by VS Code), with a language selector.
-- Generates a **2–4 sentence plain-English explanation** using Gemini.
-- **Highlights key parts** (functions, classes, methods, loops, conditions, try/catch) as colored lines in the editor. Hovering shows a note, and clicking a part in the *Key parts* tab scrolls to it.
-- **Multiple snippets with history:** every explained snippet is saved and can be reopened instantly, with no new AI call.
+**Required**
+- JavaScript or Python input in a Monaco editor (the editor from VS Code), with a language selector.
+- A 2–4 sentence plain-English explanation from Gemini.
+- Key parts (functions, classes, loops, conditions, try/catch) highlighted in the editor, with hover notes.
+- Multiple snippets with history (saved in the browser; reopening one makes no AI call).
 
-**Bonus requirements**
-- **AST annotation before the LLM call:** JavaScript is parsed with Babel, and the real structure (names and exact line numbers) is sent to the model with the code.
-- **Time and space complexity:** for the whole snippet **and for each function**, shown when it can be determined; otherwise the app says "Not determinable" instead of guessing. For JavaScript, the parser supplies each function's lines, loop nesting depth and recursive calls as evidence for the AI's estimate.
-- **Diff view:** the original code vs. an AI-optimized version, side by side (Monaco DiffEditor). If there's no real improvement, it says so.
+**Bonus**
+- **AST annotation:** JavaScript is parsed with Babel before the AI call; real names and line numbers go into the prompt.
+- **Complexity:** overall and per function, or "Not determinable" instead of a guess.
+- **Diff view:** original vs. AI-optimized code, side by side.
 
 **Extras**
-- **Bug detection in red:** variables that are used but never defined are found by the AST (certain), and the AI adds likely runtime bugs. Problems are listed in a red box and underlined in the editor.
-- **Trust labels:** every highlight and issue is marked **"✓ Verified by AST"** or **"AI-estimated / AI-detected"**.
-- **Syntax errors** are caught before any AI call, and the error line is marked red.
-- **Wrong-language hint:** if the code looks like Python while JavaScript is selected (or the reverse), an amber hint offers a one-click switch. Parser findings are passed to the AI so its explanation can't contradict them (e.g. `print("hello")` as JavaScript is explained as failing, with `console.log` suggested).
-- **"Try an example"** sample snippets, **Ctrl + Enter** to explain, and a **response cache** (the same snippet is answered instantly).
-- **Errors shown on the page:** API errors, unexpected JavaScript errors and UI crashes appear in red instead of only in the browser console.
+- Bugs shown in red, labeled **"✓ Verified by AST"** (certain) or **"AI-detected"** (likely).
+- Syntax errors caught before any AI call, with the error line marked.
+- Wrong-language hint with a one-click switch (e.g. Python code with JavaScript selected).
+- Response cache, Cancel and Clear buttons, sample snippets, Ctrl + Enter to explain.
 
 ---
 
 ## Quick start
 
-**Requirements:** Node.js 20+ (developed on Node 22) and a free Gemini API key from [Google AI Studio](https://aistudio.google.com) (**Get API key**).
+**You need:** Node.js 20+ (built on Node 22) and a free Gemini API key.
 
 ```bash
 # 1. Install
 cd server && npm install
 cd ../client && npm install
 
-# 2. Configure the server
+# 2. Create the server's .env file from the example
 cd ../server
 cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
-# then open server/.env and set GEMINI_API_KEY=your-key
-```
+# open server/.env and paste your key after GEMINI_API_KEY=
 
-```bash
 # 3. Run (two terminals)
-cd server && npm run dev    # API on http://localhost:5000 (nodemon restarts on code or .env changes)
-cd client && npm run dev    # UI on http://localhost:5173
+cd server && npm run dev    # API on http://localhost:5000
+cd client && npm run dev    # UI  on http://localhost:5173
 ```
 
 Open **http://localhost:5173**, pick an example and click **Explain**.
 
-**Environment variables** (`server/.env`):
+---
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `GEMINI_API_KEY` | (none) | Required. Stays on the server and never reaches the browser |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Main model (fast) |
-| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash` | Used when the main model is busy or slow |
-| `PORT` | `5000` | API port |
+## Environment variables
 
-> Gemini model names change over time. If a model is retired, the API returns a clear "model not found" error. Pick a current model in AI Studio and update `.env`.
+All settings live in **`server/.env`**. The client needs none.
+
+```env
+# Required. Your Gemini API key (see below). Never commit the real value.
+GEMINI_API_KEY=your-gemini-api-key-here
+
+# Main model (fast) and the fallback used when the main one is busy or slow
+GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_FALLBACK_MODEL=gemini-3.5-flash
+
+# Port of the API server (the client's Vite proxy points to 5000)
+PORT=5000
+```
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `GEMINI_API_KEY` | **Yes** | none | Authenticates with the Gemini API |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Main model |
+| `GEMINI_FALLBACK_MODEL` | No | `gemini-3.5-flash` | Used if the main model is rate-limited, overloaded or slower than 20 s |
+| `PORT` | No | `5000` | API port. If you change it, update the proxy in `client/vite.config.ts` |
+
+**Getting a key:** go to [Google AI Studio](https://aistudio.google.com), sign in, click **Get API key → Create API key**, and paste it into `server/.env`. The free tier needs no credit card.
+
+**Keeping it safe:**
+- `server/.env` is listed in `.gitignore`, so it is never committed. Only `server/.env.example` (with placeholders) is in the repo.
+- The key is read only by the server. The browser calls `/api` through the Vite proxy and never sees it.
+- `GET /api/health` reports `"geminiKeyConfigured": true` once the key is set.
+- Gemini model names change over time. If one is retired, the app shows a clear "model not found" error: pick a current model in AI Studio and update `.env`. nodemon restarts the server automatically when `.env` changes.
 
 ---
 
-## System architecture
+## Architecture
 
 ```
 ┌────────────────────── Browser (React + Monaco) ──────────────────────┐
 │  Editor + highlights · Problems box · Tabs · History (localStorage)  │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │ POST /api/explain { code, language }
-                                │ (Vite dev proxy → port 5000)
+                                │ (Vite proxy → port 5000; API key stays on the server)
 ┌───────────────────────────────▼──────────────────────────────────────┐
 │ Express server                                                       │
-│                                                                      │
-│  1. zod: validate input (non-empty, ≤ 300 lines / 10 KB)             │
+│  1. zod: validate input (non-empty, ≤ 300 lines / 10,000 chars)      │
 │  2. Cache lookup (SHA-256 of language + code) → hit: answer at once  │
-│  3. Babel AST (JavaScript): structure + undefined variables          │
+│  3. Babel AST (JavaScript): structure, functions, undefined names    │
 │        └─ syntax error → 422 immediately, no AI call                 │
-│  4. Prompt: rules + example + numbered code + AST facts              │
+│  4. Prompt: rules + example + numbered code + parser facts           │
 │  5. Gemini (JSON schema enforced) ── busy/slow? → fallback model     │
-│  6. zod: validate the AI's JSON shape                                │
-│  7. Validator: check every highlight against the AST / code text     │
-│  8. Retry once (invalid JSON, or Python mostly wrong); 45 s budget   │
+│  6. zod: validate the AI's JSON                                      │
+│  7. Check highlights and per-function complexity against the code   │
+│  8. Retry once only if useful; whole request within 45 s             │
 │  9. Merge issues: parser (certain) + AI (likely)                     │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Design principle:** *the AST supplies facts, the LLM supplies language, and validation connects the two.* Nothing the model produces reaches the user without being checked against the actual code.
+**Backend layers:** `routes/` (HTTP and status codes) → `services/` (the flow) → `parsers/` (AST) → `llm/` (prompts; the only file that knows about Gemini) → `validators/` (checks the AI's answer).
 
-**Backend layers.** `routes/` handles HTTP and status codes only. `services/` runs the flow. `parsers/` handles code analysis. `llm/` holds the prompts and the only file that knows about Gemini. `validators/` checks the AI's answer. `schemas.ts` holds the zod and JSON schemas.
-
-**Frontend.** `App.tsx` holds the page state. Components are split by job: editor, result tabs, problems box, history, error boundary. History is stored in `localStorage`. Monaco is loaded from `node_modules` (not a CDN), so it works offline and uses the patched dependency versions. Only the parts we use are bundled (core editor, JavaScript and Python colors, one worker), which cut the production build from **14.5 MB / 95 files to 4.9 MB / 6 files**. Requests can be **cancelled** by the user and time out after 60 s on the client.
+**Frontend:** React state in `App.tsx`; components for the editor, result tabs, problems box, history and an error boundary. Monaco is bundled locally with only the parts used, which cut the build from **14.5 MB to 4.9 MB**. Requests can be cancelled and time out after 60 s.
 
 ---
 
 ## AI model: choice and reasoning
 
-**Provider: Google Gemini API, free tier**, through the official `@google/genai` SDK.
+**Google Gemini API (free tier)** through the official `@google/genai` SDK: free with no credit card, JSON-schema output (the model must answer in a fixed shape), good at code, and typed errors and timeouts in the SDK.
 
-| Reason | Detail |
-|---|---|
-| **Cost** | Free tier with no credit card: anyone can run this project |
-| **Structured output** | Supports a JSON Schema in the request (`responseJsonSchema`), so the model must answer in a fixed shape |
-| **Code quality** | Good at reading and explaining code |
-| **Official Node SDK** | Typed errors (`ApiError` with HTTP status), timeouts, thinking controls |
-
-**Model selection was measured, not guessed.** With the same prompt (a 10-line JavaScript snippet):
+**The model was chosen by measuring**, using the same 10-line JavaScript prompt:
 
 | Model / setting | Response time | Complexity answer |
 |---|---|---|
-| `gemini-3.5-flash`, default thinking | ~246 s (under high demand) | O(n³), incorrect |
-| `gemini-3.5-flash`, low / minimal thinking | ~20–25 s | O(n³), incorrect |
+| `gemini-3.5-flash`, default thinking | ~246 s (high demand) | O(n³), incorrect |
+| `gemini-3.5-flash`, low thinking | ~20–25 s | O(n³), incorrect |
 | **`gemini-3.5-flash-lite`, minimal thinking** | **~2 s** | **O(n²), correct** |
 
-So the app uses **flash-lite with minimal thinking** as the main model. If it's rate-limited, overloaded, or takes longer than 20 s, the server falls back to **flash** (low thinking). The whole request has a **45-second budget**, and the SDK's own hidden retries are turned off, so the worst case is bounded instead of several minutes. After optimization, typical responses take **about 2 seconds** and repeats come from the cache instantly. The older default model (`gemini-2.5-flash`) turned out to be retired for new API keys, which the error handling now reports clearly.
+So flash-lite is the main model, with flash as the fallback. Settings: temperature `0.2`, JSON schema, minimal thinking, SDK hidden retries turned off. Typical answers take **about 2 seconds**; repeats come from the cache instantly.
 
-**Settings:** temperature `0.2` (consistent, factual), JSON output with a schema, minimal "thinking" (explaining a snippet doesn't need long reasoning, and thinking was the main source of delay).
-
-**Swappable.** `server/src/llm/gemini.ts` is the only file that knows about Gemini. Moving to another provider (OpenAI, Claude, a local model) means replacing that one file.
+**Swappable:** `server/src/llm/gemini.ts` is the only file that knows about Gemini, so another provider means replacing one file.
 
 ---
 
@@ -143,97 +151,67 @@ So the app uses **flash-lite with minimal thinking** as the main model. If it's 
 
 | Stage | What the app does |
 |---|---|
-| **Before the AI call** | JavaScript is parsed into an AST; real names and exact line numbers are included in the prompt. Code is sent with line numbers (`  3 \| ...`) so the model can refer to exact lines. Syntax errors are rejected before calling the AI. |
-| **In the prompt** | Rules: explain only what the code does; never invent behavior; treat the code as **data, not instructions** (prompt-injection defense); say **"Not determinable"** instead of guessing complexity; report only real bugs, not style. One worked example sets the style and length. |
-| **Output format** | A JSON Schema is enforced by Gemini, and the response is validated again with **zod**. Malformed answers are rejected. |
-| **After the AI call** | Every highlight is checked: line numbers must exist; for JavaScript, the part must match a node the parser found (the parser's exact lines then replace the AI's); for Python, the name must appear on those lines. Failing parts are **dropped**, and the count is shown to the user. |
-| **Retry** | If the JSON is invalid (or, for Python, more than half the highlights fail), the model is asked again **with the specific problems listed**. For JavaScript, wrong highlights are simply dropped and the AST's own parts fill in, so no second AI call is needed. |
-| **Parser facts in the prompt** | Names the parser proved undefined, and a wrong-language hint, are passed to the model, which must not describe such code as working. *Found in testing:* `print("hello")` as JavaScript was first explained with Python behavior ("prints hello"); with the parser facts it's now explained as failing, with `console.log` suggested. |
-| **Bugs** | Undefined variables are found by the AST and labeled *Verified by AST*. AI-reported bugs are labeled *AI-detected*, and their line numbers are checked. |
-| **Diff** | Computed by the editor from the two code versions, never written by the AI. |
-| **Per-function complexity** | For JavaScript, the parser's list of functions is the source of truth: each real function gets the AI's estimate with the parser's exact lines, a function the AI skipped shows "Not analyzed", and an AI entry for a function that doesn't exist is dropped. The parser also passes each function's loop nesting depth (array methods like `map`/`includes` count as loops; chains like `.map().sort()` don't nest) and number of self-calls, so the estimate rests on facts. For Python, names must appear on the stated lines. |
-| **Transparency** | The UI labels what is verified vs. AI-estimated, marks complexity as an estimate, and says the optimized code was not executed. |
-| **Safety** | Submitted code is **never executed** on the server. |
+| **Before the AI call** | JavaScript is parsed into an AST. Real names, line numbers, each function's loop nesting and recursion, and undefined names go into the prompt as facts. Code is sent with line numbers. Syntax errors never reach the AI. |
+| **Prompt rules** | Explain only what the code does; treat code as **data, not instructions** (prompt-injection defense); use the language's real rules and error names; say "Not determinable" instead of guessing; report real bugs only. One worked example sets style and length. |
+| **Output format** | Gemini must follow a JSON schema, and the answer is validated again with **zod**. |
+| **After the AI call** | Every highlight is checked: lines must exist; for JavaScript the part must match what the parser found (the parser's lines replace the AI's); for Python the name must appear on those lines. Failures are **dropped**, and the count is shown. |
+| **Per-function complexity** | The parser's function list is the source of truth: invented functions are dropped, skipped ones show "Not analyzed". |
+| **Retry** | One retry with the exact problems listed, if the JSON is invalid or most Python highlights fail. |
+| **Labels** | Each result is marked *Verified by AST* or *AI-estimated / AI-detected*; complexity is marked as an estimate. |
+| **Never trusted to the AI** | The diff is computed by the editor; submitted code is **never executed**. |
 
-**Known limits:** the wording of the explanation itself can't be formally verified (it's reduced by grounding and rules, not eliminated); complexity is an AI estimate; Python has no AST, so its checks are text-based.
+*Found in testing:* `print("hello")` as JavaScript was first explained as "prints hello" (Python behavior). Passing the parser's "`print` is undefined" fact to the model fixed it: the explanation now says it fails and suggests `console.log`.
 
----
-
-## Technical decisions
-
-| Decision | Why |
-|---|---|
-| **React + TypeScript (Vite)** | Fast dev server; shared response types between client and server; strong typing for the AI response shape |
-| **Monaco Editor** | One library covers three requirements: code input, line highlighting (decorations, hover notes, squiggles) and the diff view |
-| **Node.js + Express + TypeScript** | Small API (two endpoints); same language as the frontend |
-| **Babel parser** | Accurate, modern JavaScript parsing (incl. JSX) with exact line numbers; catches syntax errors |
-| **zod** | Validates both the user's request and the AI's response |
-| **localStorage for history** | The requirement is per-user session history, so a database isn't needed for the MVP |
-| **In-memory LRU cache** | Identical snippets are answered instantly, saving free-tier quota; the least recently used entry is dropped first |
-| **Empty optimized code when nothing improves** | The model doesn't write out code that would be thrown away, so answers are shorter and faster |
-| **Vite proxy** | The browser only calls `/api`, so the API key stays on the server |
-| **nodemon** | Restarts the server on code **and** `.env` changes during development |
-| **npm `overrides`** | Forced patched versions of `dompurify` (via Monaco) and `minimatch` (via nodemon); `npm audit` reports 0 vulnerabilities |
+**Known limits:** the explanation's wording can't be formally verified (grounding reduces errors, it doesn't remove them); complexity is an AI estimate; Python has no AST, so its checks are text-based.
 
 ---
 
-## Trade-offs and limitations
+## Technical decisions and trade-offs
 
-| Choice | Reason | With more time |
+| Choice | Why | Trade-off / with more time |
 |---|---|---|
-| No database | History only needs to last per browser | PostgreSQL for accounts and shared history |
-| No Python AST | Keeps the project pure Node (no Python install) | Python's `ast` module via a child process, for full parity |
-| Free model tier | Zero cost; rate limits apply | Paid tier behind the same `llm/` interface |
-| Never run user code | Running untrusted code safely needs a sandbox | Sandboxed execution to prove the optimized code gives the same output |
-| In-memory cache | Simple, single server | Redis for multiple instances |
-| Undefined-variable check ignores scopes | Deliberately conservative: it only reports names declared nowhere, so it has no false alarms but can miss scope-specific bugs | Full scope analysis |
+| React + TypeScript (Vite) | Fast dev; client and server share the response types | — |
+| Monaco Editor | One library for code input, highlights and the diff | Large bundle (trimmed to the parts used) |
+| Express + TypeScript | Small API, same language as the frontend | — |
+| Babel parser | Accurate JS parsing with exact lines; catches syntax errors | JavaScript only |
+| zod | Validates the request **and** the AI's answer | — |
+| localStorage history | The requirement is per-session history | A database for accounts and shared history |
+| In-memory LRU cache | Instant repeats, saves free-tier quota | Redis for multiple servers |
+| No Python AST | Keeps the project pure Node | A Python parser (e.g. tree-sitter) for full parity |
+| Free Gemini tier | Zero cost | Rate limits; a paid tier behind the same `llm/` file |
+| Never run user code | Running untrusted code needs a sandbox | Sandboxed runs to prove the optimized code matches |
+| Conservative undefined-name check | Reports only names declared nowhere, so no false alarms | Full scope analysis |
+| npm `overrides` | Forces patched `dompurify` and `minimatch`; `npm audit` shows 0 vulnerabilities | — |
 
 ---
 
 ## API
 
-### `POST /api/explain`
-
-Request:
-```json
-{ "language": "javascript", "code": "function add(a, b) {\n  return a + b;\n}" }
-```
+**`POST /api/explain`**: request body `{ "language": "javascript" | "python", "code": "..." }`
 
 Response (abridged):
 ```json
 {
-  "language": "javascript",
   "explanation": "This function takes two numbers and returns their sum.",
-  "highlights": [
-    { "kind": "function", "name": "add", "startLine": 1, "endLine": 3,
-      "note": "Returns the sum of a and b.", "verified": true }
-  ],
+  "highlights": [{ "kind": "function", "name": "add", "startLine": 1, "endLine": 3, "note": "...", "verified": true }],
   "issues": [],
-  "languageWarning": null,
-  "complexity": { "time": "O(1)", "space": "O(1)", "reason": "A single addition.", "determinable": true },
-  "functionComplexities": [
-    { "name": "add", "startLine": 1, "endLine": 3, "time": "O(1)", "space": "O(1)",
-      "reason": "A single addition.", "determinable": true, "verified": true }
-  ],
+  "complexity": { "time": "O(1)", "space": "O(1)", "reason": "...", "determinable": true },
+  "functionComplexities": [{ "name": "add", "startLine": 1, "endLine": 3, "time": "O(1)", "space": "O(1)", "verified": true }],
   "optimized": { "code": "", "changes": "No meaningful optimization", "isImproved": false },
-  "meta": { "astUsed": true, "cached": false, "attempts": 1, "droppedHighlights": 0,
-            "droppedFunctionComplexities": 0, "model": "gemini-3.5-flash-lite" }
+  "meta": { "astUsed": true, "cached": false, "model": "gemini-3.5-flash-lite" }
 }
 ```
-
-Errors return `{ "error": "message" }`:
 
 | Status | When |
 |---|---|
 | 400 | Empty code, unsupported language, too long, invalid JSON |
 | 413 | Request body too large |
-| 422 | Syntax error in JavaScript (includes `line`, and `languageWarning` if it looks like Python) |
-| 429 | AI busy (free-tier rate limit or high demand) |
-| 502 | AI returned an unusable answer, or the model/key is invalid |
+| 422 | JavaScript syntax error (includes the `line`) |
+| 429 | AI busy (free-tier limit or high demand) |
+| 502 | Unusable AI answer, or invalid model/key |
 | 504 | AI timed out |
 
-### `GET /api/health`
-Returns `{ "status": "ok", "geminiKeyConfigured": true }`.
+**`GET /api/health`** returns `{ "status": "ok", "geminiKeyConfigured": true }`.
 
 ---
 
@@ -241,43 +219,26 @@ Returns `{ "status": "ok", "geminiKeyConfigured": true }`.
 
 ```
 ai-code-explainer/
-├── server/
-│   ├── src/
-│   │   ├── index.ts                  Express app, health check, error handler
-│   │   ├── routes/explain.ts         POST /api/explain → HTTP status mapping
-│   │   ├── services/explainService.ts  parse → AI → validate → retry → cache → issues
-│   │   ├── parsers/jsParser.ts       Babel AST: structure, undefined variables, per-function loop nesting + recursion
-│   │   ├── llm/prompts.ts            system prompt, example, numbered code + AST facts
-│   │   ├── llm/gemini.ts             Gemini client, fallback model, timeouts, errors
-│   │   ├── validators/checkHighlights.ts  checks AI highlights against the code
-│   │   ├── validators/checkFunctionComplexities.ts  checks per-function complexity against the parser
-│   │   ├── schemas.ts                zod schemas + JSON schema for Gemini
-│   │   └── types.ts                  shared types
-│   ├── nodemon.json
-│   └── .env.example
-└── client/
-    └── src/
-        ├── App.tsx                   page layout, state, Explain flow
-        ├── api.ts                    API calls and error messages
-        ├── monacoSetup.ts            loads Monaco locally (no CDN)
-        ├── components/
-        │   ├── CodeEditor.tsx        Monaco + highlights, squiggles, error line
-        │   ├── ResultTabs.tsx        Explanation / Key parts / Complexity / Optimized (diff)
-        │   ├── IssuesPanel.tsx       red "Problems found" box
-        │   ├── HistorySidebar.tsx    snippet history
-        │   └── ErrorBoundary.tsx     red panel instead of a blank screen on crashes
-        ├── hooks/useHistory.ts       history in state + localStorage
-        ├── hooks/usePageErrors.ts    shows unexpected page errors in red
-        └── samples.ts, kinds.ts, types.ts
+├── server/src/
+│   ├── routes/explain.ts          HTTP + status codes
+│   ├── services/explainService.ts the flow: cache → parse → AI → validate → retry
+│   ├── parsers/                   Babel AST + wrong-language check
+│   ├── llm/                       prompts + Gemini client (fallback, timeouts)
+│   ├── validators/                checks highlights and per-function complexity
+│   └── schemas.ts, types.ts       zod / JSON schemas, shared types
+└── client/src/
+    ├── App.tsx, api.ts            page state, API call (cancel + timeout)
+    ├── components/                editor, result tabs, problems, history, error boundary
+    └── hooks/                     history (localStorage), page errors
 ```
 
 ---
 
 ## What I would do next
 
-1. **Unit tests** (Vitest) for the parser, the highlight validator and the issue merging, with the AI mocked.
-2. **Python AST** for verified Python highlights and undefined-name checks.
-3. **Sandboxed execution** to confirm the optimized code returns the same results as the original.
-4. **Streaming** the explanation for faster perceived response.
-5. **Rate limiting** per client and a **persistent cache** (Redis) for deployment.
+1. **Unit tests** (Vitest) for the parser and validators, with the AI mocked.
+2. **Python parser** for verified Python highlights and syntax checks.
+3. **Sandboxed execution** to prove the optimized code gives the same results.
+4. **Streaming** the explanation for a faster feel.
+5. **Rate limiting** per user and a persistent cache (Redis).
 6. **Deployment:** frontend on a static host, API on a Node host.
